@@ -1,6 +1,7 @@
 import { fileTypeFromBuffer } from 'file-type';
 
-export type FileCategory = 'images' | 'documents' | 'spreadsheets' | 'pdf';
+export const ALLOWED_CATEGORIES = ['images', 'documents', 'spreadsheets', 'pdf'] as const;
+export type FileCategory = (typeof ALLOWED_CATEGORIES)[number];
 
 export interface FileValidationResult {
   valid: boolean;
@@ -27,24 +28,13 @@ const ALLOWED_BINARY_TYPES: Record<string, { ext: string; category: FileCategory
   },
 };
 
-function isSafeCsvBuffer(buffer: Buffer): boolean {
-  if (buffer.includes(0x00)) {
-    return false;
-  }
-  const text = buffer.toString('utf-8').trim();
-  if (!text) {
-    return false;
-  }
-  if (/^\s*<(?:svg|html|script|\?xml)/i.test(text)) {
-    return false;
-  }
-  return true;
+const MARKUP_PREFIX_PATTERN = /^\s*<(?:svg|html|script|\?xml)/i;
+
+export function isValidCategory(value: string): value is FileCategory {
+  return (ALLOWED_CATEGORIES as readonly string[]).includes(value);
 }
 
-export async function validateFileBuffer(
-  buffer: Buffer,
-  originalName: string
-): Promise<FileValidationResult> {
+function validateBasicInput(buffer: Buffer, originalName: string): FileValidationResult | null {
   if (!originalName || !originalName.trim()) {
     return { valid: false, error: 'Nazwa pliku jest wymagana' };
   }
@@ -53,6 +43,25 @@ export async function validateFileBuffer(
   }
   if (buffer.length > MAX_FILE_SIZE_BYTES) {
     return { valid: false, error: 'Plik przekracza maksymalny dozwolony rozmiar (10 MB)' };
+  }
+  return null;
+}
+
+function isSafeCsvBuffer(buffer: Buffer): boolean {
+  if (buffer.includes(0x00)) {
+    return false;
+  }
+  const text = buffer.toString('utf-8').trim();
+  return text.length > 0 && !MARKUP_PREFIX_PATTERN.test(text);
+}
+
+export async function validateFileBuffer(
+  buffer: Buffer,
+  originalName: string
+): Promise<FileValidationResult> {
+  const basicError = validateBasicInput(buffer, originalName);
+  if (basicError) {
+    return basicError;
   }
 
   const detected = await fileTypeFromBuffer(buffer);
