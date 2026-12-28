@@ -1,0 +1,18 @@
+{
+  "name": "bijo-safe-file-archive",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bezpieczne Archiwum Plików (mini Google Drive) - Laboratorium 7 AI/TDD",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "test:unit": "npm --prefix backend run test:unit",
+    "test:integration": "npm --prefix backend run test:integration",
+    "test:frontend": "npm --prefix frontend run test",
+    "test:e2e": "playwright test",
+    "test:all": "npm run test:unit && npm run test:integration && npm run test:frontend && npm run test:e2e"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0"
+  }
+}
