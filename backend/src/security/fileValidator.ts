@@ -17,7 +17,29 @@ const ALLOWED_BINARY_TYPES: Record<string, { ext: string; category: FileCategory
   'image/jpeg': { ext: 'jpg', category: 'images' },
   'image/webp': { ext: 'webp', category: 'images' },
   'application/pdf': { ext: 'pdf', category: 'pdf' },
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': {
+    ext: 'docx',
+    category: 'documents',
+  },
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
+    ext: 'xlsx',
+    category: 'spreadsheets',
+  },
 };
+
+function isSafeCsvBuffer(buffer: Buffer): boolean {
+  if (buffer.includes(0x00)) {
+    return false;
+  }
+  const text = buffer.toString('utf-8').trim();
+  if (!text) {
+    return false;
+  }
+  if (/^\s*<(?:svg|html|script|\?xml)/i.test(text)) {
+    return false;
+  }
+  return true;
+}
 
 export async function validateFileBuffer(
   buffer: Buffer,
@@ -34,15 +56,27 @@ export async function validateFileBuffer(
   }
 
   const detected = await fileTypeFromBuffer(buffer);
-  const matched = detected ? ALLOWED_BINARY_TYPES[detected.mime] : undefined;
-  if (!detected || !matched) {
-    return { valid: false, error: 'Niedozwolony typ pliku (niezgodne magic bytes)' };
+  if (detected) {
+    const matched = ALLOWED_BINARY_TYPES[detected.mime];
+    if (!matched) {
+      return { valid: false, error: 'Niedozwolony typ pliku (niezgodne magic bytes)' };
+    }
+    return {
+      valid: true,
+      mimeType: detected.mime,
+      extension: matched.ext,
+      category: matched.category,
+    };
   }
 
-  return {
-    valid: true,
-    mimeType: detected.mime,
-    extension: matched.ext,
-    category: matched.category,
-  };
+  if (originalName.toLowerCase().endsWith('.csv') && isSafeCsvBuffer(buffer)) {
+    return {
+      valid: true,
+      mimeType: 'text/csv',
+      extension: 'csv',
+      category: 'spreadsheets',
+    };
+  }
+
+  return { valid: false, error: 'Niedozwolony typ pliku (niezgodne magic bytes)' };
 }
