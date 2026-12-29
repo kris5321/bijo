@@ -42,9 +42,13 @@ export interface AppDatabase {
   createFile(input: CreateFileInput): FileRecord;
   listFilesByUser(userId: string, category?: FileCategory): FileRecord[];
   findFileById(id: string): FileRecord | undefined;
+  findFileByIdForUser(id: string, userId: string): FileRecord | undefined;
   deleteFile(id: string): void;
   close(): void;
 }
+
+const USER_COLUMNS = 'id, email, password_hash, created_at';
+const FILE_COLUMNS = 'id, user_id, original_name, stored_name, mime_type, category, size, created_at';
 
 function mapUser(row: Record<string, unknown> | undefined): UserRecord | undefined {
   if (!row) return undefined;
@@ -93,6 +97,8 @@ export function createDatabase(dbPath: string): AppDatabase {
       created_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
+
+    CREATE INDEX IF NOT EXISTS idx_files_user_category ON files(user_id, category);
   `);
 
   return {
@@ -100,21 +106,21 @@ export function createDatabase(dbPath: string): AppDatabase {
       const createdAt = new Date().toISOString();
       const email = input.email.trim().toLowerCase();
       sqlite
-        .prepare('INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)')
+        .prepare(`INSERT INTO users (${USER_COLUMNS}) VALUES (?, ?, ?, ?)`)
         .run(input.id, email, input.passwordHash, createdAt);
       return { id: input.id, email, passwordHash: input.passwordHash, createdAt };
     },
 
     findUserByEmail(email) {
       const row = sqlite
-        .prepare('SELECT id, email, password_hash, created_at FROM users WHERE email = ?')
+        .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE email = ?`)
         .get(email.trim().toLowerCase()) as Record<string, unknown> | undefined;
       return mapUser(row);
     },
 
     findUserById(id) {
       const row = sqlite
-        .prepare('SELECT id, email, password_hash, created_at FROM users WHERE id = ?')
+        .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`)
         .get(id) as Record<string, unknown> | undefined;
       return mapUser(row);
     },
@@ -122,9 +128,7 @@ export function createDatabase(dbPath: string): AppDatabase {
     createFile(input) {
       const createdAt = new Date().toISOString();
       sqlite
-        .prepare(
-          'INSERT INTO files (id, user_id, original_name, stored_name, mime_type, category, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        )
+        .prepare(`INSERT INTO files (${FILE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(
           input.id,
           input.userId,
@@ -142,23 +146,26 @@ export function createDatabase(dbPath: string): AppDatabase {
       const rows = category
         ? (sqlite
             .prepare(
-              'SELECT id, user_id, original_name, stored_name, mime_type, category, size, created_at FROM files WHERE user_id = ? AND category = ? ORDER BY created_at DESC'
+              `SELECT ${FILE_COLUMNS} FROM files WHERE user_id = ? AND category = ? ORDER BY created_at DESC`
             )
             .all(userId, category) as Record<string, unknown>[])
         : (sqlite
-            .prepare(
-              'SELECT id, user_id, original_name, stored_name, mime_type, category, size, created_at FROM files WHERE user_id = ? ORDER BY created_at DESC'
-            )
+            .prepare(`SELECT ${FILE_COLUMNS} FROM files WHERE user_id = ? ORDER BY created_at DESC`)
             .all(userId) as Record<string, unknown>[]);
       return rows.map((row) => mapFile(row)!);
     },
 
     findFileById(id) {
       const row = sqlite
-        .prepare(
-          'SELECT id, user_id, original_name, stored_name, mime_type, category, size, created_at FROM files WHERE id = ?'
-        )
+        .prepare(`SELECT ${FILE_COLUMNS} FROM files WHERE id = ?`)
         .get(id) as Record<string, unknown> | undefined;
+      return mapFile(row);
+    },
+
+    findFileByIdForUser(id, userId) {
+      const row = sqlite
+        .prepare(`SELECT ${FILE_COLUMNS} FROM files WHERE id = ? AND user_id = ?`)
+        .get(id, userId) as Record<string, unknown> | undefined;
       return mapFile(row);
     },
 
