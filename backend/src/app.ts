@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -30,6 +30,14 @@ export function createApp(config: AppConfig) {
   app.use(cookieParser());
 
   app.use('/api/auth', createAuthRouter(config.db, { loginRateLimitMax: config.loginRateLimitMax }));
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'LIMIT_FILE_SIZE') {
+      res.status(413).json({ error: 'Plik przekracza maksymalny dozwolony rozmiar (10 MB)' });
+      return;
+    }
+    res.status(500).json({ error: 'Wewnętrzny błąd serwera' });
+  });
 
   return app;
 }

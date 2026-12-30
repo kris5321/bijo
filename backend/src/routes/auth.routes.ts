@@ -4,7 +4,8 @@ import rateLimit from 'express-rate-limit';
 import type { AppDatabase, UserRecord } from '../db/database.js';
 import { validateEmail, validatePassword } from '../security/authValidator.js';
 import { hashPassword, verifyPassword } from '../security/passwordService.js';
-import { signAuthToken, verifyAuthToken } from '../security/tokenService.js';
+import { signAuthToken } from '../security/tokenService.js';
+import { createAuthMiddleware } from '../middleware/authMiddleware.js';
 
 export const AUTH_COOKIE_NAME = 'auth_token';
 
@@ -123,24 +124,10 @@ export function createAuthRouter(db: AppDatabase, options?: AuthRouterOptions): 
     res.status(200).json({ ok: true });
   });
 
-  router.get('/me', (req, res) => {
-    const token = req.cookies?.[AUTH_COOKIE_NAME];
-    if (typeof token !== 'string' || !token) {
-      res.status(401).json({ error: 'Wymagane logowanie' });
-      return;
-    }
+  const requireAuth = createAuthMiddleware(db);
 
-    try {
-      const payload = verifyAuthToken(token);
-      const user = db.findUserById(payload.userId);
-      if (!user) {
-        res.status(401).json({ error: 'Wymagane logowanie' });
-        return;
-      }
-      res.status(200).json({ user: toPublicUser(user) });
-    } catch {
-      res.status(401).json({ error: 'Nieprawidłowa lub wygasła sesja' });
-    }
+  router.get('/me', requireAuth, (req, res) => {
+    res.status(200).json({ user: req.user });
   });
 
   return router;
