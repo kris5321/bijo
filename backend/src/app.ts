@@ -9,6 +9,7 @@ export interface AppConfig {
   db: AppDatabase;
   uploadsDir: string;
   frontendOrigin?: string;
+  loginRateLimitMax?: number;
 }
 
 export function createApp(config: AppConfig) {
@@ -28,7 +29,7 @@ export function createApp(config: AppConfig) {
   app.use(express.json({ limit: '50kb' }));
   app.use(cookieParser());
 
-  app.use('/api/auth', createAuthRouter(config.db));
+  app.use('/api/auth', createAuthRouter(config.db, { loginRateLimitMax: config.loginRateLimitMax }));
 
   return app;
 }

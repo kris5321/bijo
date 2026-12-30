@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Router, type CookieOptions, type Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import type { AppDatabase, UserRecord } from '../db/database.js';
 import { validateEmail, validatePassword } from '../security/authValidator.js';
 import { hashPassword, verifyPassword } from '../security/passwordService.js';
@@ -51,8 +52,20 @@ function parseCredentials(body: unknown): { email: string; password: string } {
   };
 }
 
-export function createAuthRouter(db: AppDatabase): Router {
+export interface AuthRouterOptions {
+  loginRateLimitMax?: number;
+}
+
+export function createAuthRouter(db: AppDatabase, options?: AuthRouterOptions): Router {
   const router = Router();
+
+  const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: options?.loginRateLimitMax ?? 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Zbyt wiele prób logowania. Spróbuj ponownie później.' },
+  });
 
   router.use((_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -89,7 +102,7 @@ export function createAuthRouter(db: AppDatabase): Router {
     res.status(201).json({ user: toPublicUser(user) });
   });
 
-  router.post('/login', async (req, res) => {
+  router.post('/login', loginLimiter, async (req, res) => {
     const { email, password } = parseCredentials(req.body);
     const user = email ? db.findUserByEmail(email) : undefined;
     const hashToCompare = user ? user.passwordHash : DUMMY_BCRYPT_HASH;
