@@ -1,8 +1,13 @@
 import crypto from 'node:crypto';
-import { Router } from 'express';
+import { Router, type CookieOptions } from 'express';
 import type { AppDatabase, UserRecord } from '../db/database.js';
 import { validateEmail, validatePassword } from '../security/authValidator.js';
-import { hashPassword } from '../security/passwordService.js';
+import { hashPassword, verifyPassword } from '../security/passwordService.js';
+import { signAuthToken, verifyAuthToken } from '../security/tokenService.js';
+
+export const AUTH_COOKIE_NAME = 'auth_token';
+
+const INVALID_CREDENTIALS_ERROR = 'Nieprawidłowy email lub hasło';
 
 export interface PublicUser {
   id: string;
@@ -15,6 +20,16 @@ export function toPublicUser(user: UserRecord): PublicUser {
     id: user.id,
     email: user.email,
     createdAt: user.createdAt,
+  };
+}
+
+function getAuthCookieOptions(): CookieOptions {
+  return {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 60 * 60 * 1000,
+    path: '/',
   };
 }
 
@@ -57,6 +72,45 @@ export function createAuthRouter(db: AppDatabase): Router {
     });
 
     res.status(201).json({ user: toPublicUser(user) });
+  });
+
+  router.post('/login', async (req, res) => {
+    const { email, password } = parseCredentials(req.body);
+    const user = email ? db.findUserByEmail(email) : undefined;
+
+    if (!user || !(await verifyPassword(password, user.passwordHash))) {
+      res.status(401).json({ error: INVALID_CREDENTIALS_ERROR });
+      return;
+    }
+
+    const token = signAuthToken({ userId: user.id, email: user.email });
+    res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions());
+    res.status(200).json({ user: toPublicUser(user) });
+  });
+
+  router.post('/logout', (_req, res) => {
+    res.clearCookie(AUTH_COOKIE_NAME, getAuthCookieOptions());
+    res.status(200).json({ ok: true });
+  });
+
+  router.get('/me', (req, res) => {
+    const token = req.cookies?.[AUTH_COOKIE_NAME];
+    if (typeof token !== 'string' || !token) {
+      res.status(401).json({ error: 'Wymagane logowanie' });
+      return;
+    }
+
+    try {
+      const payload = verifyAuthToken(token);
+      const user = db.findUserById(payload.userId);
+      if (!user) {
+        res.status(401).json({ error: 'Wymagane logowanie' });
+        return;
+      }
+      res.status(200).json({ user: toPublicUser(user) });
+    } catch {
+      res.status(401).json({ error: 'Nieprawidłowa lub wygasła sesja' });
+    }
   });
 
   return router;
