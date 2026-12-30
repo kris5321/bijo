@@ -1,0 +1,67 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import type { AppDatabase, FileRecord } from '../db/database.js';
+import { validateFileBuffer } from '../security/fileValidator.js';
+import { resolveSafeFilePath, sanitizeDownloadFilename } from '../security/pathGuard.js';
+
+export interface PublicFile {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  category: FileRecord['category'];
+  size: number;
+  createdAt: string;
+}
+
+export function toPublicFile(file: FileRecord): PublicFile {
+  return {
+    id: file.id,
+    originalName: file.originalName,
+    mimeType: file.mimeType,
+    category: file.category,
+    size: file.size,
+    createdAt: file.createdAt,
+  };
+}
+
+export class FileValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FileValidationError';
+  }
+}
+
+export async function saveUploadedFile(
+  db: AppDatabase,
+  uploadsDir: string,
+  userId: string,
+  file: { buffer: Buffer; originalname: string; size: number }
+): Promise<PublicFile> {
+  const validation = await validateFileBuffer(file.buffer, file.originalname);
+  if (!validation.valid || !validation.mimeType || !validation.extension || !validation.category) {
+    throw new FileValidationError(validation.error ?? 'Niedozwolony plik');
+  }
+
+  const id = crypto.randomUUID();
+  const storedName = `${id}.${validation.extension}`;
+  const safePath = resolveSafeFilePath(uploadsDir, storedName);
+
+  await fs.mkdir(uploadsDir, { recursive: true });
+  await fs.writeFile(safePath, file.buffer);
+
+  try {
+    const record = db.createFile({
+      id,
+      userId,
+      originalName: sanitizeDownloadFilename(file.originalname),
+      storedName,
+      mimeType: validation.mimeType,
+      category: validation.category,
+      size: file.size,
+    });
+    return toPublicFile(record);
+  } catch (err) {
+    await fs.rm(safePath, { force: true });
+    throw err;
+  }
+}

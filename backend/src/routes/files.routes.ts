@@ -1,31 +1,9 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
 import { Router } from 'express';
 import multer from 'multer';
-import type { AppDatabase, FileRecord } from '../db/database.js';
+import type { AppDatabase } from '../db/database.js';
 import { createAuthMiddleware } from '../middleware/authMiddleware.js';
-import { MAX_FILE_SIZE_BYTES, validateFileBuffer } from '../security/fileValidator.js';
-import { resolveSafeFilePath, sanitizeDownloadFilename } from '../security/pathGuard.js';
-
-export interface PublicFile {
-  id: string;
-  originalName: string;
-  mimeType: string;
-  category: FileRecord['category'];
-  size: number;
-  createdAt: string;
-}
-
-export function toPublicFile(file: FileRecord): PublicFile {
-  return {
-    id: file.id,
-    originalName: file.originalName,
-    mimeType: file.mimeType,
-    category: file.category,
-    size: file.size,
-    createdAt: file.createdAt,
-  };
-}
+import { MAX_FILE_SIZE_BYTES } from '../security/fileValidator.js';
+import { FileValidationError, saveUploadedFile } from '../services/fileService.js';
 
 export interface FilesRouterOptions {
   uploadsDir: string;
@@ -49,31 +27,13 @@ export function createFilesRouter(db: AppDatabase, options: FilesRouterOptions):
         return;
       }
 
-      const validation = await validateFileBuffer(req.file.buffer, req.file.originalname);
-      if (!validation.valid || !validation.mimeType || !validation.extension || !validation.category) {
-        res.status(400).json({ error: validation.error ?? 'Niedozwolony plik' });
+      const saved = await saveUploadedFile(db, options.uploadsDir, req.user!.id, req.file);
+      res.status(201).json({ file: saved });
+    } catch (err) {
+      if (err instanceof FileValidationError) {
+        res.status(400).json({ error: err.message });
         return;
       }
-
-      const id = crypto.randomUUID();
-      const storedName = `${id}.${validation.extension}`;
-      const safePath = resolveSafeFilePath(options.uploadsDir, storedName);
-
-      await fs.mkdir(options.uploadsDir, { recursive: true });
-      await fs.writeFile(safePath, req.file.buffer);
-
-      const record = db.createFile({
-        id,
-        userId: req.user!.id,
-        originalName: sanitizeDownloadFilename(req.file.originalname),
-        storedName,
-        mimeType: validation.mimeType,
-        category: validation.category,
-        size: req.file.size,
-      });
-
-      res.status(201).json({ file: toPublicFile(record) });
-    } catch (err) {
       next(err);
     }
   });
