@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Router, type CookieOptions } from 'express';
+import { Router, type CookieOptions, type Response } from 'express';
 import type { AppDatabase, UserRecord } from '../db/database.js';
 import { validateEmail, validatePassword } from '../security/authValidator.js';
 import { hashPassword, verifyPassword } from '../security/passwordService.js';
@@ -8,6 +8,7 @@ import { signAuthToken, verifyAuthToken } from '../security/tokenService.js';
 export const AUTH_COOKIE_NAME = 'auth_token';
 
 const INVALID_CREDENTIALS_ERROR = 'Nieprawidłowy email lub hasło';
+const DUMMY_BCRYPT_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
 export interface PublicUser {
   id: string;
@@ -33,6 +34,15 @@ function getAuthCookieOptions(): CookieOptions {
   };
 }
 
+function setAuthCookie(res: Response, token: string): void {
+  res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions());
+}
+
+function clearAuthCookie(res: Response): void {
+  const { maxAge: _maxAge, ...clearOptions } = getAuthCookieOptions();
+  res.clearCookie(AUTH_COOKIE_NAME, clearOptions);
+}
+
 function parseCredentials(body: unknown): { email: string; password: string } {
   const data = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
   return {
@@ -43,6 +53,11 @@ function parseCredentials(body: unknown): { email: string; password: string } {
 
 export function createAuthRouter(db: AppDatabase): Router {
   const router = Router();
+
+  router.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   router.post('/register', async (req, res) => {
     const { email, password } = parseCredentials(req.body);
@@ -77,19 +92,21 @@ export function createAuthRouter(db: AppDatabase): Router {
   router.post('/login', async (req, res) => {
     const { email, password } = parseCredentials(req.body);
     const user = email ? db.findUserByEmail(email) : undefined;
+    const hashToCompare = user ? user.passwordHash : DUMMY_BCRYPT_HASH;
+    const passwordMatches = await verifyPassword(password, hashToCompare);
 
-    if (!user || !(await verifyPassword(password, user.passwordHash))) {
+    if (!user || !passwordMatches) {
       res.status(401).json({ error: INVALID_CREDENTIALS_ERROR });
       return;
     }
 
     const token = signAuthToken({ userId: user.id, email: user.email });
-    res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions());
+    setAuthCookie(res, token);
     res.status(200).json({ user: toPublicUser(user) });
   });
 
   router.post('/logout', (_req, res) => {
-    res.clearCookie(AUTH_COOKIE_NAME, getAuthCookieOptions());
+    clearAuthCookie(res);
     res.status(200).json({ ok: true });
   });
 
