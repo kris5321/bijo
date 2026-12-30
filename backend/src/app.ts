@@ -4,12 +4,14 @@ import cors from 'cors';
 import helmet from 'helmet';
 import type { AppDatabase } from './db/database.js';
 import { createAuthRouter } from './routes/auth.routes.js';
+import { createFilesRouter } from './routes/files.routes.js';
 
 export interface AppConfig {
   db: AppDatabase;
   uploadsDir: string;
   frontendOrigin?: string;
   loginRateLimitMax?: number;
+  maxFileSizeBytes?: number;
 }
 
 export function createApp(config: AppConfig) {
@@ -30,6 +32,13 @@ export function createApp(config: AppConfig) {
   app.use(cookieParser());
 
   app.use('/api/auth', createAuthRouter(config.db, { loginRateLimitMax: config.loginRateLimitMax }));
+  app.use(
+    '/api/files',
+    createFilesRouter(config.db, {
+      uploadsDir: config.uploadsDir,
+      maxFileSizeBytes: config.maxFileSizeBytes,
+    })
+  );
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'LIMIT_FILE_SIZE') {
