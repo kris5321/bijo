@@ -2,8 +2,8 @@ import { Router } from 'express';
 import multer from 'multer';
 import type { AppDatabase } from '../db/database.js';
 import { createAuthMiddleware } from '../middleware/authMiddleware.js';
-import { MAX_FILE_SIZE_BYTES } from '../security/fileValidator.js';
-import { FileValidationError, saveUploadedFile } from '../services/fileService.js';
+import { isValidCategory, MAX_FILE_SIZE_BYTES } from '../security/fileValidator.js';
+import { FileValidationError, saveUploadedFile, toPublicFile } from '../services/fileService.js';
 
 export interface FilesRouterOptions {
   uploadsDir: string;
@@ -19,6 +19,18 @@ export function createFilesRouter(db: AppDatabase, options: FilesRouterOptions):
   });
 
   router.use(requireAuth);
+
+  router.get('/', (req, res) => {
+    const rawCategory = typeof req.query.category === 'string' ? req.query.category.trim() : '';
+    if (rawCategory && rawCategory !== 'all' && !isValidCategory(rawCategory)) {
+      res.status(400).json({ error: 'Nieprawidłowa kategoria plików' });
+      return;
+    }
+
+    const category = rawCategory && rawCategory !== 'all' ? rawCategory : undefined;
+    const files = db.listFilesByUser(req.user!.id, category).map(toPublicFile);
+    res.status(200).json({ files });
+  });
 
   router.post('/', upload.single('file'), async (req, res, next) => {
     try {
