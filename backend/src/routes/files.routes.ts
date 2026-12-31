@@ -32,11 +32,11 @@ function handleFileError(err: unknown, res: Response, next: NextFunction): void 
   next(err);
 }
 
-function buildAttachmentHeader(originalName: string): string {
+function buildContentDisposition(disposition: 'inline' | 'attachment', originalName: string): string {
   const safeName = sanitizeDownloadFilename(originalName);
   const asciiFallback = safeName.replace(/[^\x20-\x7e]/g, '_');
   const utf8Encoded = encodeURIComponent(safeName);
-  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`;
+  return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`;
 }
 
 export function createFilesRouter(db: AppDatabase, options: FilesRouterOptions): Router {
@@ -79,14 +79,15 @@ export function createFilesRouter(db: AppDatabase, options: FilesRouterOptions):
       const preview = await buildFilePreview(db, options.uploadsDir, fileId, req.user!.id);
 
       if (preview.kind === 'binary') {
-        const safeName = sanitizeDownloadFilename(preview.originalName);
         res.setHeader('Content-Type', preview.mimeType);
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Content-Disposition', `inline; filename="${safeName.replace(/[^\x20-\x7e]/g, '_')}"`);
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('Content-Disposition', buildContentDisposition('inline', preview.originalName));
         res.status(200).send(preview.buffer);
         return;
       }
 
+      res.setHeader('Cache-Control', 'private, no-store');
       res.status(200).json(preview);
     } catch (err) {
       handleFileError(err, res, next);
@@ -101,7 +102,8 @@ export function createFilesRouter(db: AppDatabase, options: FilesRouterOptions):
 
       res.setHeader('Content-Type', record.mimeType);
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Disposition', buildAttachmentHeader(record.originalName));
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Content-Disposition', buildContentDisposition('attachment', record.originalName));
       res.status(200).send(data);
     } catch (err) {
       handleFileError(err, res, next);
