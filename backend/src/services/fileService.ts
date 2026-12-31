@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import type { AppDatabase, FileRecord } from '../db/database.js';
-import { validateFileBuffer } from '../security/fileValidator.js';
+import { isValidCategory, validateFileBuffer } from '../security/fileValidator.js';
 import { resolveSafeFilePath, sanitizeDownloadFilename } from '../security/pathGuard.js';
 
 export interface PublicFile {
@@ -64,4 +64,17 @@ export async function saveUploadedFile(
     await fs.rm(safePath, { force: true });
     throw err;
   }
+}
+
+export function listUserFiles(
+  db: AppDatabase,
+  userId: string,
+  rawCategory?: string
+): PublicFile[] {
+  const trimmed = rawCategory?.trim() ?? '';
+  if (trimmed && trimmed !== 'all' && !isValidCategory(trimmed)) {
+    throw new FileValidationError('Nieprawidłowa kategoria plików');
+  }
+  const category = trimmed && trimmed !== 'all' ? trimmed : undefined;
+  return db.listFilesByUser(userId, category).map(toPublicFile);
 }
