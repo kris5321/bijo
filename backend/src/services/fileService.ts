@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import type { AppDatabase, FileRecord } from '../db/database.js';
 import { isValidCategory, validateFileBuffer } from '../security/fileValidator.js';
-import { resolveSafeFilePath, sanitizeDownloadFilename } from '../security/pathGuard.js';
+import { isValidUuid, resolveSafeFilePath, sanitizeDownloadFilename } from '../security/pathGuard.js';
 
 export interface PublicFile {
   id: string;
@@ -28,6 +28,13 @@ export class FileValidationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'FileValidationError';
+  }
+}
+
+export class FileNotFoundError extends Error {
+  constructor(message = 'Nie znaleziono pliku') {
+    super(message);
+    this.name = 'FileNotFoundError';
   }
 }
 
@@ -77,4 +84,32 @@ export function listUserFiles(
   }
   const category = trimmed && trimmed !== 'all' ? trimmed : undefined;
   return db.listFilesByUser(userId, category).map(toPublicFile);
+}
+
+export function getOwnedFileWithPath(
+  db: AppDatabase,
+  uploadsDir: string,
+  fileId: string,
+  userId: string
+): { record: FileRecord; filePath: string } {
+  if (!isValidUuid(fileId)) {
+    throw new FileValidationError('Nieprawidłowy identyfikator pliku');
+  }
+  const record = db.findFileByIdForUser(fileId, userId);
+  if (!record) {
+    throw new FileNotFoundError();
+  }
+  const filePath = resolveSafeFilePath(uploadsDir, record.storedName);
+  return { record, filePath };
+}
+
+export async function deleteOwnedFile(
+  db: AppDatabase,
+  uploadsDir: string,
+  fileId: string,
+  userId: string
+): Promise<void> {
+  const { record, filePath } = getOwnedFileWithPath(db, uploadsDir, fileId, userId);
+  await fs.rm(filePath, { force: true });
+  db.deleteFile(record.id);
 }

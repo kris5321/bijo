@@ -1,10 +1,15 @@
+import fs from 'node:fs/promises';
 import { Router } from 'express';
 import multer from 'multer';
 import type { AppDatabase } from '../db/database.js';
 import { createAuthMiddleware } from '../middleware/authMiddleware.js';
 import { MAX_FILE_SIZE_BYTES } from '../security/fileValidator.js';
+import { sanitizeDownloadFilename } from '../security/pathGuard.js';
 import {
+  deleteOwnedFile,
+  FileNotFoundError,
   FileValidationError,
+  getOwnedFileWithPath,
   listUserFiles,
   saveUploadedFile,
 } from '../services/fileService.js';
@@ -50,6 +55,48 @@ export function createFilesRouter(db: AppDatabase, options: FilesRouterOptions):
     } catch (err) {
       if (err instanceof FileValidationError) {
         res.status(400).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.get('/:id/download', async (req, res, next) => {
+    try {
+      const fileId = String(req.params.id ?? '');
+      const { record, filePath } = getOwnedFileWithPath(db, options.uploadsDir, fileId, req.user!.id);
+      const data = await fs.readFile(filePath);
+      const safeName = sanitizeDownloadFilename(record.originalName);
+
+      res.setHeader('Content-Type', record.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      res.status(200).send(data);
+    } catch (err) {
+      if (err instanceof FileValidationError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      if (err instanceof FileNotFoundError) {
+        res.status(404).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.delete('/:id', async (req, res, next) => {
+    try {
+      const fileId = String(req.params.id ?? '');
+      await deleteOwnedFile(db, options.uploadsDir, fileId, req.user!.id);
+      res.status(200).json({ ok: true });
+    } catch (err) {
+      if (err instanceof FileValidationError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      if (err instanceof FileNotFoundError) {
+        res.status(404).json({ error: err.message });
         return;
       }
       next(err);
