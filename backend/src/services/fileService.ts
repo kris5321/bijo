@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import type { AppDatabase, FileRecord } from '../db/database.js';
 import { isValidCategory, validateFileBuffer } from '../security/fileValidator.js';
 import { isValidUuid, resolveSafeFilePath, sanitizeDownloadFilename } from '../security/pathGuard.js';
+import { parseSpreadsheetBuffer, type ParsedSheet } from '../parsers/excelParser.js';
+import { parseWordBuffer } from '../parsers/wordParser.js';
 
 export interface PublicFile {
   id: string;
@@ -112,4 +114,37 @@ export async function deleteOwnedFile(
   const { record, filePath } = getOwnedFileWithPath(db, uploadsDir, fileId, userId);
   await fs.rm(filePath, { force: true });
   db.deleteFile(record.id);
+}
+
+export type FilePreviewResult =
+  | { kind: 'binary'; mimeType: string; buffer: Buffer; originalName: string }
+  | { kind: 'spreadsheet'; sheets: ParsedSheet[] }
+  | { kind: 'document'; html: string };
+
+export async function buildFilePreview(
+  db: AppDatabase,
+  uploadsDir: string,
+  fileId: string,
+  userId: string
+): Promise<FilePreviewResult> {
+  const { record, filePath } = getOwnedFileWithPath(db, uploadsDir, fileId, userId);
+  const buffer = await fs.readFile(filePath);
+
+  if (record.category === 'images' || record.category === 'pdf') {
+    return {
+      kind: 'binary',
+      mimeType: record.mimeType,
+      buffer,
+      originalName: record.originalName,
+    };
+  }
+
+  if (record.category === 'spreadsheets') {
+    const ext = record.storedName.endsWith('.csv') ? 'csv' : 'xlsx';
+    const parsed = await parseSpreadsheetBuffer(buffer, ext);
+    return { kind: 'spreadsheet', sheets: parsed.sheets };
+  }
+
+  const html = await parseWordBuffer(buffer);
+  return { kind: 'document', html };
 }

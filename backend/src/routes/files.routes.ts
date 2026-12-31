@@ -6,6 +6,7 @@ import { createAuthMiddleware } from '../middleware/authMiddleware.js';
 import { MAX_FILE_SIZE_BYTES } from '../security/fileValidator.js';
 import { sanitizeDownloadFilename } from '../security/pathGuard.js';
 import {
+  buildFilePreview,
   deleteOwnedFile,
   FileNotFoundError,
   FileValidationError,
@@ -67,6 +68,26 @@ export function createFilesRouter(db: AppDatabase, options: FilesRouterOptions):
 
       const saved = await saveUploadedFile(db, options.uploadsDir, req.user!.id, req.file);
       res.status(201).json({ file: saved });
+    } catch (err) {
+      handleFileError(err, res, next);
+    }
+  });
+
+  router.get('/:id/preview', async (req, res, next) => {
+    try {
+      const fileId = String(req.params.id ?? '');
+      const preview = await buildFilePreview(db, options.uploadsDir, fileId, req.user!.id);
+
+      if (preview.kind === 'binary') {
+        const safeName = sanitizeDownloadFilename(preview.originalName);
+        res.setHeader('Content-Type', preview.mimeType);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Disposition', `inline; filename="${safeName.replace(/[^\x20-\x7e]/g, '_')}"`);
+        res.status(200).send(preview.buffer);
+        return;
+      }
+
+      res.status(200).json(preview);
     } catch (err) {
       handleFileError(err, res, next);
     }
